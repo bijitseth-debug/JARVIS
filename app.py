@@ -109,14 +109,13 @@ def chat(
 
         return {"reply": response.output_text}
 
-    except Exception as exc:
-    print(
-        f"OpenAI API error: {type(exc).__name__}: {exc}",
-        flush=True
-    )
+        except Exception as exc:
+        print(
+            f"OpenAI API error: {type(exc).__name__}: {exc}",
+            flush=True
+        )
 
-    raise HTTPException(
-        status_code=502,
-        detail="The AI provider request failed. Check Render logs."
-    ) from exc
-        
+        raise HTTPException(
+            status_code=502,
+            detail="The AI provider request failed. Check Render logs."
+        ) from exc
