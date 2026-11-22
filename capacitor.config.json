@@ -1,0 +1,6 @@
+{
+  "appId": "com.private.jarvis",
+  "appName": "JARVIS",
+  "webDir": "dist",
+  "bundledWebRuntime": false
+}
