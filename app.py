@@ -110,8 +110,13 @@ def chat(
         return {"reply": response.output_text}
 
     except Exception as exc:
-        raise HTTPException(
-            status_code=502,
-            detail="The AI provider request failed. Check server logs and model configuration."
-        ) from exc
+    print(
+        f"OpenAI API error: {type(exc).__name__}: {exc}",
+        flush=True
+    )
+
+    raise HTTPException(
+        status_code=502,
+        detail="The AI provider request failed. Check Render logs."
+    ) from exc
         
