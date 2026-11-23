@@ -1,3 +1,4 @@
+import logging
 import secrets
 from typing import Literal
 
@@ -7,6 +8,18 @@ from pydantic import BaseModel, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from openai import OpenAI
 
+
+# --------------------------------------------------
+# LOGGING
+# --------------------------------------------------
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger("jarvis")
+
+
+# --------------------------------------------------
+# CONFIGURATION
+# --------------------------------------------------
 
 class Settings(BaseSettings):
     openai_api_key: str = ""
@@ -23,41 +36,66 @@ class Settings(BaseSettings):
 
 settings = Settings()
 
-app = FastAPI(title="JARVIS API", version="0.2.0")
+
+# --------------------------------------------------
+# APP
+# --------------------------------------------------
+
+app = FastAPI(
+    title="JARVIS API",
+    version="1.0.0"
+)
 
 origins = [
-    x.strip()
-    for x in settings.allowed_origins.split(",")
-    if x.strip()
+    item.strip()
+    for item in settings.allowed_origins.split(",")
+    if item.strip()
 ]
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,
     allow_credentials=False,
-    allow_methods=["GET", "POST"],
-    allow_headers=["Content-Type", "X-Jarvis-Access-Code"],
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=[
+        "Content-Type",
+        "X-Jarvis-Access-Code"
+    ],
 )
 
 
+# --------------------------------------------------
+# REQUEST MODELS
+# --------------------------------------------------
+
 class Message(BaseModel):
     role: Literal["user", "assistant"]
-    content: str = Field(min_length=1, max_length=12000)
+    content: str = Field(
+        min_length=1,
+        max_length=12000
+    )
 
 
 class ChatRequest(BaseModel):
-    messages: list[Message] = Field(min_length=1, max_length=30)
+    messages: list[Message] = Field(
+        min_length=1,
+        max_length=30
+    )
 
 
-def verify_access_code(code: str):
+# --------------------------------------------------
+# ACCESS CODE VERIFICATION
+# --------------------------------------------------
+
+def verify_access_code(access_code: str):
     if not settings.jarvis_access_code:
         raise HTTPException(
             status_code=503,
-            detail="JARVIS access code is not configured."
+            detail="JARVIS access code is not configured on the server."
         )
 
     if not secrets.compare_digest(
-        code,
+        access_code,
         settings.jarvis_access_code
     ):
         raise HTTPException(
@@ -66,14 +104,24 @@ def verify_access_code(code: str):
         )
 
 
+# --------------------------------------------------
+# HEALTH CHECK
+# --------------------------------------------------
+
 @app.get("/health")
 def health():
     return {
         "status": "ok",
-        "api_configured": bool(settings.openai_api_key),
-        "access_code_configured": bool(settings.jarvis_access_code)
+        "configured": bool(
+            settings.openai_api_key
+            and settings.jarvis_access_code
+        )
     }
 
+
+# --------------------------------------------------
+# CHAT ENDPOINT
+# --------------------------------------------------
 
 @app.post("/api/chat")
 def chat(
@@ -83,39 +131,83 @@ def chat(
         alias="X-Jarvis-Access-Code"
     )
 ):
+
+    # Verify private access code
     verify_access_code(access_code)
 
+    # Check API configuration
     if not settings.openai_api_key:
         raise HTTPException(
             status_code=503,
             detail="OpenAI API key is not configured."
         )
 
+    if not settings.openai_model:
+        raise HTTPException(
+            status_code=503,
+            detail="OpenAI model is not configured."
+        )
+
     try:
-        client = OpenAI(api_key=settings.openai_api_key)
+        client = OpenAI(
+            api_key=settings.openai_api_key,
+            timeout=60.0,
+            max_retries=1
+        )
 
         response = client.responses.create(
             model=settings.openai_model,
+
             instructions=(
                 "You are JARVIS, a female-voiced personal AI assistant. "
-                "Be clear, useful, conversational, and honest about limitations. "
-                "Do not claim to perform device actions unless tools are actually available."
+                "Be clear, useful, conversational, and honest about "
+                "your capabilities and limitations. "
+                "Never claim to have performed device actions unless "
+                "an actual tool confirms that action."
             ),
+
             input=[
-                {"role": m.role, "content": m.content}
-                for m in payload.messages
-            ],
+                {
+                    "role": message.role,
+                    "content": message.content
+                }
+                for message in payload.messages
+            ]
         )
 
-        return {"reply": response.output_text}
+        reply = response.output_text
 
-        except Exception as exc:
-        print(
-            f"OpenAI API error: {type(exc).__name__}: {exc}",
-            flush=True
+        if not reply:
+            logger.error("OpenAI returned an empty response.")
+
+            raise HTTPException(
+                status_code=502,
+                detail="The AI provider returned an empty response."
+            )
+
+        return {
+            "reply": reply
+        }
+
+    except HTTPException:
+        raise
+
+    except Exception as exc:
+        # Log the actual provider error in Render
+        logger.exception(
+            "OpenAI API error: %s: %s | HTTP status: %s | Request ID: %s",
+            type(exc).__name__,
+            str(exc)[:1500],
+            getattr(exc, "status_code", "unknown"),
+            getattr(exc, "request_id", "unknown")
         )
 
+        # Keep internal details out of the app response
         raise HTTPException(
             status_code=502,
-            detail="The AI provider request failed. Check Render logs."
+            detail=(
+                "The AI provider request failed. "
+                "Check Render logs for the exact error."
+            )
         ) from exc
+        
