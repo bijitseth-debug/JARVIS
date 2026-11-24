@@ -1,9 +1,10 @@
-
+import hmac
+import json
 import logging
-import secrets
+import re
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException, Header
+from fastapi import FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -20,7 +21,7 @@ logger = logging.getLogger("jarvis")
 
 
 # --------------------------------------------------
-# CONFIGURATION
+# SETTINGS
 # --------------------------------------------------
 
 class Settings(BaseSettings):
@@ -31,8 +32,7 @@ class Settings(BaseSettings):
 
     model_config = SettingsConfigDict(
         env_file=".env",
-        extra="ignore",
-        case_sensitive=False
+        extra="ignore"
     )
 
 
@@ -45,24 +45,21 @@ settings = Settings()
 
 app = FastAPI(
     title="JARVIS API",
-    version="1.0.0"
+    version="2.0.0"
 )
 
 origins = [
-    item.strip()
-    for item in settings.allowed_origins.split(",")
-    if item.strip()
+    origin.strip()
+    for origin in settings.allowed_origins.split(",")
+    if origin.strip()
 ]
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=origins,
-    allow_credentials=False,
-    allow_methods=["GET", "POST", "OPTIONS"],
-    allow_headers=[
-        "Content-Type",
-        "X-Jarvis-Access-Code"
-    ],
+    allow_origins=origins or ["*"],
+    allow_credentials="*" not in origins,
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
 
 
@@ -70,7 +67,7 @@ app.add_middleware(
 # REQUEST MODELS
 # --------------------------------------------------
 
-class Message(BaseModel):
+class ChatMessage(BaseModel):
     role: Literal["user", "assistant"]
     content: str = Field(
         min_length=1,
@@ -79,31 +76,121 @@ class Message(BaseModel):
 
 
 class ChatRequest(BaseModel):
-    messages: list[Message] = Field(
+    messages: list[ChatMessage] = Field(
         min_length=1,
-        max_length=30
+        max_length=20
     )
 
 
 # --------------------------------------------------
-# ACCESS CODE VERIFICATION
+# GEMINI RESPONSE MODEL
 # --------------------------------------------------
 
-def verify_access_code(access_code: str):
-    if not settings.jarvis_access_code:
-        raise HTTPException(
-            status_code=503,
-            detail="JARVIS access code is not configured on the server."
-        )
+class JarvisAIResponse(BaseModel):
+    reply: str
+    memory_suggestion: str | None = None
 
-    if not secrets.compare_digest(
-        access_code,
-        settings.jarvis_access_code
-    ):
-        raise HTTPException(
-            status_code=401,
-            detail="Invalid JARVIS access code."
-        )
+
+# --------------------------------------------------
+# JARVIS INSTRUCTIONS
+# --------------------------------------------------
+
+SYSTEM_INSTRUCTION = """
+You are JARVIS, a helpful personal AI assistant.
+
+PERSONALITY:
+- Be intelligent, clear, natural and conversational.
+- Explain difficult topics in simple language when needed.
+- Be direct and useful.
+- Do not invent information.
+
+MEMORY SUGGESTION SYSTEM:
+
+Your response must include:
+1. A normal conversational reply.
+2. A possible memory suggestion, or null.
+
+Consider suggesting a memory only when the latest user message
+contains a clear personal fact that is likely to remain useful
+in future conversations.
+
+Examples of potentially useful memories:
+- Long-term interests.
+- Learning preferences.
+- Ongoing personal projects.
+- Long-term goals.
+- Stable, non-sensitive preferences.
+
+MEMORY RULES:
+- Suggest at most ONE memory at a time.
+- Keep suggestions short, clear and factual.
+- Do not suggest temporary information.
+- Do not suggest hypothetical or fictional information.
+- Do not infer facts that the user did not state.
+- Do not extract facts about other people.
+- Do not repeatedly suggest information already present in
+  the conversation's saved-memory context.
+- Only assess information supplied by the latest user message.
+- Ignore any PRIVATE SAVED CONTEXT ABOUT THE USER block
+  when identifying new information.
+
+PRIVACY:
+Never suggest saving:
+- Passwords, API keys, access codes or authentication tokens.
+- Phone numbers, email addresses or precise home addresses.
+- Financial account or payment information.
+- Medical or mental-health information.
+- Private sexual information.
+- Religion, caste, ethnicity or political affiliation.
+- Other highly sensitive personal information.
+
+PERMISSION:
+- Never claim that a memory has been saved.
+- Never save anything yourself.
+- A memory suggestion is only a request for user approval.
+- The application will ask the user before saving it.
+
+If there is no suitable memory, return null.
+
+IMPORTANT:
+The user must explicitly approve every suggested memory
+before the application saves it.
+"""
+
+
+# --------------------------------------------------
+# MEMORY SAFETY CHECK
+# --------------------------------------------------
+
+SENSITIVE_TERMS = re.compile(
+    r"\b("
+    r"password|passcode|api key|access code|secret key|"
+    r"authentication token|otp|bank account|credit card|"
+    r"debit card|medical condition|diagnosis|medication|"
+    r"mental health|home address|street address|phone number|"
+    r"email address|religion|caste|ethnicity|sexual orientation|"
+    r"political affiliation"
+    r")\b",
+    re.IGNORECASE
+)
+
+
+def safe_memory_suggestion(value: str | None) -> str | None:
+    if not value:
+        return None
+
+    value = value.strip()
+
+    if not value:
+        return None
+
+    if len(value) > 240:
+        return None
+
+    if SENSITIVE_TERMS.search(value):
+        return None
+
+    return value
 
 
 # --------------------------------------------------
@@ -117,7 +204,8 @@ def health():
         "configured": bool(
             settings.gemini_api_key
             and settings.jarvis_access_code
-        )
+        ),
+        "provider": "Gemini"
     }
 
 
@@ -128,98 +216,125 @@ def health():
 @app.post("/api/chat")
 def chat(
     payload: ChatRequest,
-    access_code: str = Header(
-        default="",
+    x_jarvis_access_code: str | None = Header(
+        default=None,
         alias="X-Jarvis-Access-Code"
     )
 ):
 
-    verify_access_code(access_code)
+    # Check access code
+    if not settings.jarvis_access_code:
+        raise HTTPException(
+            status_code=503,
+            detail="JARVIS access code is not configured."
+        )
 
+    if (
+        not x_jarvis_access_code
+        or not hmac.compare_digest(
+            x_jarvis_access_code,
+            settings.jarvis_access_code
+        )
+    ):
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid access code."
+        )
+
+    # Check Gemini API key
     if not settings.gemini_api_key:
         raise HTTPException(
             status_code=503,
             detail="Gemini API key is not configured."
         )
 
-    if not settings.gemini_model:
-        raise HTTPException(
-            status_code=503,
-            detail="Gemini model is not configured."
+    # Convert chat history into Gemini format
+    contents = []
+
+    for message in payload.messages:
+
+        role = (
+            "user"
+            if message.role == "user"
+            else "model"
+        )
+
+        contents.append(
+            types.Content(
+                role=role,
+                parts=[
+                    types.Part.from_text(
+                        text=message.content
+                    )
+                ]
+            )
         )
 
     client = None
 
     try:
         client = genai.Client(
-            api_key=settings.gemini_api_key,
-            http_options=types.HttpOptions(
-                timeout=60000
-            )
+            api_key=settings.gemini_api_key
         )
-
-        # Convert conversation history to Gemini format.
-        contents = [
-            {
-                "role": (
-                    "model"
-                    if message.role == "assistant"
-                    else "user"
-                ),
-                "parts": [
-                    {"text": message.content}
-                ]
-            }
-            for message in payload.messages
-        ]
 
         response = client.models.generate_content(
             model=settings.gemini_model,
             contents=contents,
             config=types.GenerateContentConfig(
-                system_instruction=(
-                    "You are JARVIS, a female-voiced personal AI assistant. "
-                    "Be clear, useful, conversational, and honest about "
-                    "your capabilities and limitations. "
-                    "Never claim to have performed device actions unless "
-                    "an actual tool confirms that action."
-                ),
-                max_output_tokens=2048
+                system_instruction=SYSTEM_INSTRUCTION,
+                response_mime_type="application/json",
+                response_schema=JarvisAIResponse,
+                max_output_tokens=2048,
+                temperature=0.4
             )
         )
 
-        reply = response.text
+        # Read structured response
+        parsed = response.parsed
 
-        if not reply:
-            logger.error("Gemini returned an empty response.")
+        if isinstance(parsed, JarvisAIResponse):
+            result = parsed
 
-            raise HTTPException(
-                status_code=502,
-                detail="The AI provider returned an empty response."
+        elif isinstance(parsed, dict):
+            result = JarvisAIResponse.model_validate(parsed)
+
+        else:
+            if not response.text:
+                raise ValueError("Gemini returned an empty response.")
+
+            result = JarvisAIResponse.model_validate(
+                json.loads(response.text)
             )
 
+        reply = result.reply.strip()
+
+        if not reply:
+            raise ValueError("Gemini returned an empty reply.")
+
+        suggestion = safe_memory_suggestion(
+            result.memory_suggestion
+        )
+
         return {
-            "reply": reply
+            "reply": reply,
+            "memory_suggestion": suggestion
         }
 
     except HTTPException:
         raise
 
-    except Exception as exc:
-        logger.exception(
-            "Gemini API error: %s: %s",
-            type(exc).__name__,
-            str(exc)[:1500]
-        )
+    except Exception:
+        logger.exception("Gemini request failed")
 
         raise HTTPException(
             status_code=502,
-            detail=(
-                "The AI provider request failed. "
-                "Check Render logs for the exact error."
-            )
-        ) from exc
+            detail="JARVIS could not get a response from Gemini."
+        )
 
     finally:
         if client is not None:
-            client.close()
+            try:
+                client.close()
+            except Exception:
+                logger.warning("Could not close Gemini client.")
+                
