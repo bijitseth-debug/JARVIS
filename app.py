@@ -1,3 +1,4 @@
+
 import logging
 import secrets
 from typing import Literal
@@ -6,7 +7,8 @@ from fastapi import FastAPI, HTTPException, Header
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from openai import OpenAI
+from google import genai
+from google.genai import types
 
 
 # --------------------------------------------------
@@ -22,8 +24,8 @@ logger = logging.getLogger("jarvis")
 # --------------------------------------------------
 
 class Settings(BaseSettings):
-    openai_api_key: str = ""
-    openai_model: str = "gpt-6.2-sol"
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-3.8-flash"
     jarvis_access_code: str = ""
     allowed_origins: str = "*"
 
@@ -113,7 +115,7 @@ def health():
     return {
         "status": "ok",
         "configured": bool(
-            settings.openai_api_key
+            settings.gemini_api_key
             and settings.jarvis_access_code
         )
     }
@@ -132,53 +134,64 @@ def chat(
     )
 ):
 
-    # Verify private access code
     verify_access_code(access_code)
 
-    # Check API configuration
-    if not settings.openai_api_key:
+    if not settings.gemini_api_key:
         raise HTTPException(
             status_code=503,
-            detail="OpenAI API key is not configured."
+            detail="Gemini API key is not configured."
         )
 
-    if not settings.openai_model:
+    if not settings.gemini_model:
         raise HTTPException(
             status_code=503,
-            detail="OpenAI model is not configured."
+            detail="Gemini model is not configured."
         )
+
+    client = None
 
     try:
-        client = OpenAI(
-            api_key=settings.openai_api_key,
-            timeout=60.0,
-            max_retries=1
+        client = genai.Client(
+            api_key=settings.gemini_api_key,
+            http_options=types.HttpOptions(
+                timeout=60000
+            )
         )
 
-        response = client.responses.create(
-            model=settings.openai_model,
+        # Convert conversation history to Gemini format.
+        contents = [
+            {
+                "role": (
+                    "model"
+                    if message.role == "assistant"
+                    else "user"
+                ),
+                "parts": [
+                    {"text": message.content}
+                ]
+            }
+            for message in payload.messages
+        ]
 
-            instructions=(
-                "You are JARVIS, a female-voiced personal AI assistant. "
-                "Be clear, useful, conversational, and honest about "
-                "your capabilities and limitations. "
-                "Never claim to have performed device actions unless "
-                "an actual tool confirms that action."
-            ),
-
-            input=[
-                {
-                    "role": message.role,
-                    "content": message.content
-                }
-                for message in payload.messages
-            ]
+        response = client.models.generate_content(
+            model=settings.gemini_model,
+            contents=contents,
+            config=types.GenerateContentConfig(
+                system_instruction=(
+                    "You are JARVIS, a female-voiced personal AI assistant. "
+                    "Be clear, useful, conversational, and honest about "
+                    "your capabilities and limitations. "
+                    "Never claim to have performed device actions unless "
+                    "an actual tool confirms that action."
+                ),
+                max_output_tokens=2048
+            )
         )
 
-        reply = response.output_text
+        reply = response.text
 
         if not reply:
-            logger.error("OpenAI returned an empty response.")
+            logger.error("Gemini returned an empty response.")
 
             raise HTTPException(
                 status_code=502,
@@ -193,16 +206,12 @@ def chat(
         raise
 
     except Exception as exc:
-        # Log the actual provider error in Render
         logger.exception(
-            "OpenAI API error: %s: %s | HTTP status: %s | Request ID: %s",
+            "Gemini API error: %s: %s",
             type(exc).__name__,
-            str(exc)[:1500],
-            getattr(exc, "status_code", "unknown"),
-            getattr(exc, "request_id", "unknown")
+            str(exc)[:1500]
         )
 
-        # Keep internal details out of the app response
         raise HTTPException(
             status_code=502,
             detail=(
@@ -210,4 +219,7 @@ def chat(
                 "Check Render logs for the exact error."
             )
         ) from exc
-        
+
+    finally:
+        if client is not None:
+            client.close()
