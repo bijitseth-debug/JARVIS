@@ -1,3 +1,4 @@
+
 <!doctype html>
 <html lang="en">
 <head>
@@ -92,13 +93,13 @@
       <label for="apiBase">Backend URL</label>
       <input id="apiBase" type="url"
         placeholder="https://your-service.example.com">
-      <p class="help">Your deployed HTTPS backend address. Never enter your OpenAI API key here.</p>
+      <p class="help">Your deployed HTTPS backend address.</p>
 
       <label for="accessCode">Private access code</label>
       <input id="accessCode" type="password"
         autocomplete="new-password"
         placeholder="Enter your JARVIS access code">
-      <p class="help">Enter the same access code you configured in Render as JARVIS_ACCESS_CODE. Do not share it.</p>
+      <p class="help">Enter your existing JARVIS access code. Do not share it.</p>
 
       <label class="toggle">
         <input id="voiceReply" type="checkbox" checked>
@@ -116,8 +117,33 @@
         <button id="forgetChat" class="secondary-btn" type="button">Delete local chat</button>
       </div>
 
+      <hr>
+
+      <section id="memorySection">
+        <span class="eyebrow">PERSONAL MEMORY</span>
+        <h2>JARVIS Memory</h2>
+        <p class="help">Save useful information that JARVIS can recall in future conversations.</p>
+
+        <label for="memoryInput">Add a memory</label>
+        <input id="memoryInput" type="text"
+          maxlength="500"
+          placeholder="Example: I study Class 11 ISC Commerce.">
+
+        <button id="addMemoryBtn" class="primary-btn" type="button">
+          Save memory
+        </button>
+
+        <div id="memoryList" aria-live="polite">
+          <p class="help">No saved memories yet.</p>
+        </div>
+
+        <button id="deleteAllMemories" class="secondary-btn" type="button">
+          Delete all memories
+        </button>
+      </section>
+
       <p class="help">
-        Chat history and settings are stored locally on this device.
+        Chat history, settings and memories are stored locally on this device.
         Messages you send are transmitted to your AI backend.
       </p>
     </form>
