@@ -1,7 +1,0 @@
-{
-  "appId": "com.jarvis.assistant",
-  "appName": "JARVIS",
-  "webDir": "dist",
-  "bundledWebRuntime": false
-}
-
