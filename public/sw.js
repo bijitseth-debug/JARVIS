@@ -1,12 +1,14 @@
 
-const CACHE_NAME = "jarvis-shell-v1";
+const CACHE_NAME = "jarvis-shell-v2";
 
 const APP_FILES = [
   "/",
   "/index.html",
   "/style.css",
   "/main.js",
-  "/manifest.webmanifest"
+  "/manifest.webmanifest",
+  "/icons/icon-192.png",
+  "/icons/icon-512.png"
 ];
 
 self.addEventListener("install", event => {
