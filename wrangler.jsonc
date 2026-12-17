@@ -1,8 +1,17 @@
+
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "jarvis",
   "main": "./worker/src/index.js",
   "compatibility_date": "2026-12-17",
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "jarvis-db",
+      "database_id": "79612b3e-2d4d-430e-9bee-d03550aaf6c9",
+      "migrations_dir": "worker/migrations"
+    }
+  ],
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
