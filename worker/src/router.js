@@ -1,4 +1,6 @@
 
+import { handleAuthRequest } from "./auth.js";
+
 export async function handleRequest(request, env) {
   const url = new URL(request.url);
   const path = url.pathname;
@@ -17,15 +19,31 @@ export async function handleRequest(request, env) {
       );
     }
 
-    return Response.json({
-      status: "ok",
-      service: "jarvis-worker",
-      version: "1.0.0"
-    });
+    return Response.json(
+      {
+        status: "ok",
+        service: "jarvis-worker",
+        version: "1.0.0"
+      },
+      {
+        headers: {
+          "Cache-Control": "no-store"
+        }
+      }
+    );
   }
 
-  // Temporary backend placeholders
-  if (path.startsWith("/api/") || path.startsWith("/auth/")) {
+  // Authentication routes
+  if (path === "/auth" || path.startsWith("/auth/")) {
+    const response = await handleAuthRequest(request, env);
+
+    if (response) {
+      return response;
+    }
+  }
+
+  // API routes (implemented in a later step)
+  if (path === "/api" || path.startsWith("/api/")) {
     return Response.json(
       {
         error: {
@@ -33,7 +51,12 @@ export async function handleRequest(request, env) {
           message: "This endpoint is not implemented yet."
         }
       },
-      { status: 501 }
+      {
+        status: 501,
+        headers: {
+          "Cache-Control": "no-store"
+        }
+      }
     );
   }
 
