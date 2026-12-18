@@ -354,10 +354,19 @@ async function handleSetup(request, env) {
     );
   }
 
-  if (
-    state.users_count !== 0 ||
-    state.setup_count !== 0
+    if (
+    state.users_count !== state.setup_count ||
+    state.users_count > 1 ||
+    state.setup_count > 1
   ) {
+    return errorResponse(
+      "SETUP_STATE_INVALID",
+      "Account setup is inconsistent. Setup is locked.",
+      503
+    );
+  }
+
+  if (state.users_count === 1 && state.setup_count === 1) {
     return errorResponse(
       "SETUP_ALREADY_COMPLETED",
       "The account has already been configured.",
