@@ -76,16 +76,45 @@ async function readJsonBody(request) {
     return null;
   }
 
-  const text = await request.text();
-
-  if (
-    new TextEncoder().encode(text).length > MAX_REQUEST_BYTES
-  ) {
+  if (!request.body) {
     return null;
   }
 
+  const reader = request.body.getReader();
+  const chunks = [];
+  let totalBytes = 0;
+
   try {
-    const value = JSON.parse(text);
+    while (true) {
+      const { done, value } = await reader.read();
+
+      if (done) break;
+
+      totalBytes += value.byteLength;
+
+      if (totalBytes > MAX_REQUEST_BYTES) {
+        await reader.cancel();
+        return null;
+      }
+
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const bodyBytes = new Uint8Array(totalBytes);
+  let offset = 0;
+
+  for (const chunk of chunks) {
+    bodyBytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+
+  try {
+    const value = JSON.parse(
+      new TextDecoder("utf-8", { fatal: true }).decode(bodyBytes)
+    );
 
     if (
       value === null ||
